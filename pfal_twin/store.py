@@ -1,9 +1,10 @@
 """Where the IoT history lives when the app runs in the cloud.
 
-Primary: the SIS PFAL SQL database (dbstore.py). GitHub Actions publishes to it every 30 min and `sync()` tops the
-local 10-min table up from it. Backup / fallback: the `data` branch below, used when the database cannot be reached.
+Primary: the SIS PFAL SQL database (dbstore.py). GitHub Actions publishes to it every 10 min and `sync()` tops the
+local 10-min table up from it. Backup / fallback: the `data` branch below, used when the database cannot be reached or
+is behind it.
 
-GitHub Actions (.github/workflows/update_data.yml) pulls new telemetry from ThingsBoard every 30 min and force-pushes
+GitHub Actions (.github/workflows/update_data.yml) reads the meter and pulls new telemetry every 10 min and force-pushes
 the store to the orphan branch `data` of the repo (one commit, history discarded, so the repo never grows):
 
     data/raw/iot/thingsboard_long.parquet   raw samples (long format)

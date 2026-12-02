@@ -12,7 +12,7 @@ Coverage when this page was last updated (17 Nov 2026): 2025-12-26 → 2026-11-1
 | `gc1` | Grow Controller Plus at the rack END — growing-stage loop, 200 L tank, tiers 2–5 |
 | `gc2` | Grow Controller Plus at the rack SIDE — nursery-2 dosing set, 100 L tank |
 | `co2` | CO₂ & environment controller |
-| `pm` | 3-phase electricity meter on the room's supply (Tuya, CTs on the mains; from 17 Nov 2026) — not in ThingsBoard, read by the collector; columns `pm.*`, see below |
+| `pm` | 3-phase electricity meter on the room's supply (Tuya, CTs on the mains; from 17 Nov 2026) — not in ThingsBoard, read by GitHub Actions; columns `pm.*`, see below |
 
 ## Electricity meter `pm`
 

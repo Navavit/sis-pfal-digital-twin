@@ -7,7 +7,7 @@ Tables (times are Asia/Bangkok local time):
                 (column `gc1_ec` = variable `gc1.ec`: the device prefix is joined with "_" instead of ".")
     store_meta  name -> value; name='manifest' holds the store manifest JSON (updated_at, span, bins, ...)
 
-GitHub Actions writes (publish(), incremental: the last `overlap` of data is re-sent, INSERT IGNORE / REPLACE);
+GitHub Actions writes every 10 min (publish(), incremental: the last `overlap` of data is re-sent, INSERT IGNORE / REPLACE);
 the web app reads (pull_wide(), incremental from its local copy).
 
 Requests: the API runs several `;`-separated statements in one request, so a publish is 1 login + 2 queries (read the
@@ -44,10 +44,6 @@ DDL = [
         value TEXT NULL
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8""",
 ]
-
-
-def create_tables(db: SqlApi):
-    db.execute(";\n".join(DDL))
 
 
 # --------------------------------------------------------------------------- helpers
@@ -107,10 +103,6 @@ def _fields(rows: list[dict]) -> list[str]:
     return [r["Field"] for r in rows if r["Field"] != "ts"]
 
 
-def max_ts(db: SqlApi, table: str) -> pd.Timestamp | None:
-    return _max_ts(db.select(f"SELECT MAX(ts) AS t FROM {table}"))
-
-
 def wide_columns(db: SqlApi) -> list[str]:
     return _fields(db.select(f"SHOW COLUMNS FROM {WIDE_T}"))
 
@@ -163,11 +155,6 @@ def publish(db: SqlApi, long: pd.DataFrame, wide: pd.DataFrame, manifest: dict, 
                 wide=dict(since=fmt(since["wide"]), affected=n.get("wide", 0), deleted_after_end=n.get("deleted", 0)))
 
 
-def insert_long(db: SqlApi, long: pd.DataFrame) -> int:
-    """Add raw samples (ts, device, key, value) to iot_long - e.g. the electricity meter, which is not in ThingsBoard."""
-    return _run_packed(db, [("long", s) for s in long_statements(long)]).get("long", 0)
-
-
 # --------------------------------------------------------------------------- read (web app)
 
 def remote_manifest(db: SqlApi) -> dict | None:
@@ -196,20 +183,6 @@ def pull_wide(db: SqlApi, since=None, page_rows: int = 5000) -> pd.DataFrame:
     df = df.apply(pd.to_numeric, errors="coerce").astype(float)  # the API returns numbers as strings
     df.columns = [app_col(c) for c in df.columns]
     return df
-
-
-def pull_device(db: SqlApi, device: str, metrics: list[str], since=None) -> pd.DataFrame:
-    """Raw samples of one device as a wide table (index ts, one column per metric), from `since` on."""
-    lo = "1970-01-01 00:00:00" if since is None else _ts_sql(pd.DatetimeIndex([since]), ms=False)[0]
-    keys = ", ".join(f"'{m}'" for m in metrics)
-    rows = db.select(f"SELECT ts, metric, value FROM {LONG_T} WHERE device = '{device}' AND metric IN ({keys}) "
-                     f"AND ts >= '{lo}' ORDER BY ts")
-    if not rows:
-        return pd.DataFrame(columns=metrics, index=pd.DatetimeIndex([], tz=TZ), dtype=float)
-    df = pd.DataFrame(rows)
-    df["ts"] = pd.to_datetime(df["ts"]).dt.tz_localize(TZ)
-    df["value"] = pd.to_numeric(df["value"], errors="coerce")
-    return df.pivot_table(index="ts", columns="metric", values="value", aggfunc="last").reindex(columns=metrics)
 
 
 def pull_long(db: SqlApi, since=None, window: str = "2D") -> pd.DataFrame:

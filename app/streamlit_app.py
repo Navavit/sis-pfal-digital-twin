@@ -25,8 +25,8 @@ sys.path.insert(0, str(ROOT))
 # is already loaded (version mismatch), drop it and re-import.
 import os  # noqa: E402
 os.environ["PYTHONPATH"] = str(ROOT) + os.pathsep + os.environ.get("PYTHONPATH", "")
-NEEDS_PKG = "2026.12.02.1"
-APP_BUILD = "2026-12-02 a"          # shown in the footer so everyone can tell which version is running
+NEEDS_PKG = "2026.12.02.2"
+APP_BUILD = "2026-12-02 b"          # shown in the footer so everyone can tell which version is running
 import pfal_twin  # noqa: E402
 if getattr(pfal_twin, "__version__", "") != NEEDS_PKG:
     for _m in [m for m in sys.modules if m == "pfal_twin" or m.startswith("pfal_twin.")]:
@@ -232,11 +232,16 @@ def full_store_bytes(version: str, fmt: str) -> bytes:
 
 @st.cache_data(show_spinner="reading raw samples from the database ...", max_entries=1)
 def raw_store_bytes(version: str) -> bytes:
-    """All raw samples (ts, device, key, value) as Parquet, read from the SQL database on request."""
+    """All raw samples (ts, device, key, value) as Parquet: from the SQL database, else the copy on branch `data`."""
     import io as _io
+    import requests
     from pfal_twin import dbstore
     from pfal_twin.sqlapi import SqlApi
-    b = _io.BytesIO(); dbstore.pull_long(SqlApi.from_secrets()).to_parquet(b); return b.getvalue()
+    try:
+        b = _io.BytesIO(); dbstore.pull_long(SqlApi.from_secrets()).to_parquet(b); return b.getvalue()
+    except Exception:
+        r = requests.get(f"{store.RAW_BASE}/data/raw/iot/thingsboard_long.parquet", timeout=120); r.raise_for_status()
+        return r.content
 
 
 @st.cache_resource(show_spinner="rendering point cloud ...", max_entries=4)
@@ -284,7 +289,7 @@ def meter_history() -> pd.DataFrame:
 
 
 METER_STALE = pd.Timedelta("100min")
-AC_STATUS_AGE = pd.Timedelta("3h")     # AC on/off in the twin from a reading up to this old (with its time), else unknown   # readings reach the store every hour (+ the app's 10-min sync)
+AC_STATUS_AGE = pd.Timedelta("3h")     # AC on/off in the twin from a reading up to this old (with its time), else unknown
 
 
 def electricity() -> dict | None:
@@ -309,8 +314,8 @@ def meter_warning(el: dict | None) -> str | None:
     """Text for a banner when the meter has gone quiet (the collector stopped or the Tuya login was lost)."""
     if el is None or not el["stale"]:
         return None
-    return (f"ไม่มีค่ามิเตอร์ไฟฟ้าใหม่มา {age_text(el['age'])} (ล่าสุด {el['t']:%d %b %H:%M}; ปกติเข้าคลังข้อมูลทุกชั่วโมง) · "
-            "ตัวเก็บข้อมูลอาจหยุด หรือการล็อกอิน Tuya หลุด ถ้าเกิน 2 ชั่วโมงต้องสแกน QR ใหม่: scripts/tuya_login.py")
+    return (f"ไม่มีค่ามิเตอร์ไฟฟ้าใหม่มา {age_text(el['age'])} (ล่าสุด {el['t']:%d %b %H:%M}; ปกติเข้าทุก 10 นาที) · "
+            "GitHub Actions อาจหยุด มิเตอร์หลุด Wi-Fi หรือการล็อกอิน Tuya หลุด (ถ้าหลุด: scripts/tuya_login.py --github แล้วสแกน QR)")
 
 
 def power_frame(hist: pd.DataFrame, t0, t1, freq: str | None = None) -> pd.DataFrame:
@@ -384,8 +389,7 @@ def add_ac_status(fig, at=None):
     Each unit is the main load of its phase (L1 right, L3 left)."""
     import plotly.graph_objects as go
     from pfal_twin import tuya_meter as TM
-    # the latest reading at or before `at` (default now): readings reach the store hourly and the collector misses some
-    # while the Mac sleeps, so the newest one can be an hour or two old
+    # the latest reading at or before `at` (default now): GitHub may run the collector late, so allow an older one
     at = pd.Timestamp(at) if at is not None else pd.Timestamp.now(tz=TZ)
     h = meter_history()
     h = h[(h.index <= at) & (h.index > at - AC_STATUS_AGE)].dropna(subset=["power"])
@@ -566,7 +570,7 @@ _ss = st.session_state.get("store_status", {}); _lm = _ss.get("local") or {}
 st.sidebar.markdown(f"**History store**  \n{d0:%Y-%m-%d} → {d1:%Y-%m-%d %H:%M}  \n{len(tw.data):,} × 10-min bins  \n"
                     f"<small>updated {pd.Timestamp(_lm['updated_at']).tz_convert(TZ):%d %b %H:%M} · {_ss.get('action', '')}</small>" if _lm.get("updated_at") else
                     f"**History store**  \n{d0:%Y-%m-%d} → {d1:%Y-%m-%d %H:%M}  \n{len(tw.data):,} × 10-min bins", unsafe_allow_html=True)
-if st.sidebar.button("↻ check for new data", help="The collector publishes new data to the database every hour (GitHub Actions keeps a backup copy every few hours) and the app tops it up from ThingsBoard every 10 min — this checks now"):
+if st.sidebar.button("↻ check for new data", help="GitHub Actions publishes new sensor and meter data every 10 min and the app tops it up from ThingsBoard every 10 min — this checks now"):
     store_version.clear(); top_up.clear(); static_figure.clear(); static_png.clear(); st.rerun()
 with st.sidebar.expander("about"):
     st.code(tw.summary(), language=None)
@@ -634,7 +638,7 @@ Digital twin = แบบจำลองห้องปลูกจริง (ร
 | **ห้อง · room** | {R_['L']:.2f} × {R_['W']:.2f} × {R_['H']:.2f} m — from 2 LiDAR scans (13 Sep 2026) |
 | **ชั้นปลูก · rack** | {K_['length']:.2f} × {K_['width']:.2f} m, {len(K_['tiers'])} tiers · 720 planting holes on tiers 2–5 (6 × 30 per tier) · nursery 2 (tier 1): 126 holes (6 × 21) |
 | **เซ็นเซอร์ / อุปกรณ์ · sensors / equipment** | {len(tw.sensors)} sensor units (5 × XY-MD02 T/RH, CO₂ controller, 2 grow controllers) + 3-phase electricity meter (whole room) · {len(tw.equipment)} mapped items |
-| **ข้อมูล IoT · records** | {len(tw.data):,} × 10-min bins, {d0:%d %b %Y} → {d1:%d %b %Y} · into the SIS PFAL database every hour, live values from ThingsBoard every minute |
+| **ข้อมูล IoT · records** | {len(tw.data):,} × 10-min bins, {d0:%d %b %Y} → {d1:%d %b %Y} · stored every 10 min (SIS PFAL database, copy on GitHub), live values from ThingsBoard every minute |
 | **ไฟฟ้า · electricity** | 3-phase 4-wire smart meter (Tuya, 100 A, CTs on the room's supply), read every 10 min: L1 = sockets + right AC, L2 = LED of the growing tiers, L3 = room lighting + left AC — from 17 Nov 2026 |
 | **รอบปลูก · planting log** | the team's Google Sheet (*PFAL Management* → public copy *PFAL รอบปลูก*), re-read every 10 min: crop, tiers / trays, transplant and harvest dates |
 | **สถานะอุปกรณ์ · device status** | {device_status_text()} |
@@ -1036,7 +1040,7 @@ elif page == "History":
     upd = f" · store updated {pd.Timestamp(_lm['updated_at']).tz_convert(TZ):%d %b %Y %H:%M}" if _lm.get("updated_at") else ""
     st.markdown(f"**ข้อมูลมีตั้งแต่ · data available from {d0:%d %b %Y %H:%M} → {d1:%d %b %Y %H:%M}** ({days} days, {len(tw.data):,} × 10-min bins, {tw.data.shape[1]} columns){upd}  \n"
                 f"Shown from {pd.Timestamp(HISTORY_START):%d %b %Y} (start of continuous operation; earlier commissioning samples are in the full store — download below). "
-                "Store (SIS PFAL SQL database) gets new data every hour + the app tops it up from ThingsBoard every 10 min; grey days below = the device sent nothing that day.")
+                "The store gets new data every 10 min (GitHub Actions) + the app tops it up from ThingsBoard every 10 min; grey days below = the device sent nothing that day.")
     st.plotly_chart(availability_figure(STORE_VERSION), use_container_width=True, key="availability")
     with st.expander("⬇ download the whole store · ดาวน์โหลดข้อมูลทั้งหมด"):
         st.markdown("Columns are `device.key` (e.g. `gw.xy_md_21_t` = temperature of XY-MD02 unit 21, `gc1.ec` = EC of the growing-stage controller); "
@@ -1046,13 +1050,13 @@ elif page == "History":
         b1.download_button("10-min table — CSV", full_store_bytes(STORE_VERSION, "csv"), file_name=f"sis_pfal_10min_{d0:%Y%m%d}_{d1:%Y%m%d}.csv", mime="text/csv", use_container_width=True)
         b2.download_button("10-min table — Parquet", full_store_bytes(STORE_VERSION, "parquet"), file_name=f"sis_pfal_10min_{d0:%Y%m%d}_{d1:%Y%m%d}.parquet", mime="application/octet-stream", use_container_width=True)
         b4.download_button("data dictionary (Markdown)", (ROOT / "docs" / "DATA_DICTIONARY.md").read_bytes(), file_name="SIS_PFAL_DATA_DICTIONARY.md", mime="text/markdown", use_container_width=True)
-        if b3.button("raw samples — prepare Parquet (~11 MB)", use_container_width=True, help="read all raw samples from the database (takes ~20 s)"):
+        if b3.button("raw samples — prepare Parquet (~30 MB)", use_container_width=True, help="all raw samples, from the database or its copy on GitHub (takes ~20 s)"):
             st.session_state["raw_ready"] = True
         if st.session_state.get("raw_ready"):
             try:
                 b3.download_button("⬇ raw samples — Parquet", raw_store_bytes(STORE_VERSION), file_name="sis_pfal_raw_samples.parquet", mime="application/octet-stream", use_container_width=True)
             except Exception as e:
-                b3.error(f"database unavailable: {str(e)[:120]}")
+                b3.error(f"raw samples unavailable: {str(e)[:120]}")
     c = st.columns([1, 1, 1, 2])
     start = c[0].date_input("from", value=(d1 - pd.Timedelta(days=7)).date(), min_value=d0.date(), max_value=d1.date())
     end = c[1].date_input("to", value=d1.date(), min_value=d0.date(), max_value=d1.date())

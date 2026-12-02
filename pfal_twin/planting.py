@@ -59,13 +59,3 @@ def tray_map(rounds: pd.DataFrame, day=None) -> pd.DataFrame:
             rows.append(dict(tier=tier, tray=tray, n=len(b), crop=" / ".join(b["crop"]), round=" / ".join(dict.fromkeys(b["round"].fillna(""))),
                              harvest_plan=harvest, days_left=(harvest - day).days if pd.notna(harvest) else None))
     return pd.DataFrame(rows)
-
-
-def upcoming_harvests(rounds: pd.DataFrame, day=None, days: int = 21) -> pd.DataFrame:
-    """Blocks still on the tiers whose planned harvest is within `days` (or overdue), soonest first."""
-    day = pd.Timestamp(day if day is not None else pd.Timestamp.now(tz=TZ).date()).normalize()
-    b = rounds[rounds["harvest_actual"].isna() & rounds["harvest_plan"].notna() & (rounds["on_tray"] <= day)
-               & ~(rounds["off_tray"] < rounds["harvest_plan"])          # moved or discarded before harvest
-               & (rounds["harvest_plan"] <= day + pd.Timedelta(days=days))].copy()
-    b["days_left"] = (b["harvest_plan"] - day).dt.days
-    return b.sort_values(["harvest_plan", "tier", "tray_from"])

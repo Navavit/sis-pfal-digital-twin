@@ -51,7 +51,6 @@ GC_KEYS = ["ec", "ph", "waterTemperature", "ambTemperature", "ambHumidity",
            "task", "aDosingTime", "bDosingTime", "pHDosingTime", "ecWaiting", "pHWaiting",
            "pumpASpeed", "pumpBSpeed", "pumpPHSpeed", "modePumpA", "modePumpB", "modePumpPH", "modePumpWater", "pumpTypeEnable",
            "ecStamp", "pHStamp", "upTime"]
-EXTENDED_KEYS = GC_KEYS[22:]
 KEYS = {
     "gw":  None,
     "gc1": GC_KEYS,
@@ -84,8 +83,6 @@ KEY_LABELS = {
 PUMP_MODE = {0: "off", 1: "manual", 2: "auto"}
 
 # which controller drives which nutrient loop (site-confirmed 2026-09-14; the dashboard block titles are misleading)
-LOOPS = {"growing": "gc1", "nursery2": "gc2", "nursery1": None}
-LOOP_LABEL = {"gc1": "growing stage (tiers 2-5, 200 L)", "gc2": "nursery 2 (T1-N2, 100 L)", "n1": "nursery 1 (T1-N1, no controller)"}
 
 # Exactly what the public ThingsBoard dashboard "Vertical Smart Farming" displays (widget datasources, checked 2026-09-14).
 # The public web app must not show more than this; everything else stays in the local analysis.
@@ -210,30 +207,32 @@ def fetch_history(client: Client, start, end=None, devices: dict = DEVICES, keys
     return out.drop_duplicates(["ts", "device", "key"]).sort_values(["device", "key", "ts"]).reset_index(drop=True)
 
 
-def update_store(client: Client, path: Path = LONG_PARQUET, backfill_from="2025-11-01", overlap_days: int = 1, **kw) -> pd.DataFrame:
+def update_store(client: Client, path: Path = LONG_PARQUET, backfill_from="2025-11-01", overlap_days: int = 1,
+                 catch_up_days: int = 7, **kw) -> pd.DataFrame:
     """Incremental download: append everything newer than what is already in `path`. The store also holds samples of
     devices that are not in ThingsBoard (the electricity meter `pm`, added by scripts/meter_once.py): they are kept, and
     the start is taken from the ThingsBoard devices only."""
     old = load_long(path) if path.exists() else None
     tb_old = old[old["device"].isin(DEVICES)] if old is not None else None
-    start = backfill_from if tb_old is None or tb_old.empty else tb_old["ts"].max() - timedelta(days=overlap_days)
-    new = fetch_history(client, start, **kw)
-    allf = new if old is None else pd.concat([old, new], ignore_index=True)
+    # from the device that is furthest behind, so a device whose requests failed for a while is caught up too - but at
+    # most `catch_up_days` back: a device that is simply switched off must not make every run re-read weeks of data
+    if tb_old is None or tb_old.empty:
+        start = backfill_from
+    else:
+        per_dev = tb_old.groupby("device")["ts"].max()
+        start = max(per_dev.min(), per_dev.max() - timedelta(days=catch_up_days)) - timedelta(days=overlap_days)
+    return merge_into_store(fetch_history(client, start, **kw), path)
+
+
+def merge_into_store(new: pd.DataFrame, path: Path = LONG_PARQUET) -> pd.DataFrame:
+    """Add samples (ts, device, key, value) to the raw store; a sample already there (same ts, device, key) is kept once."""
+    old = load_long(path) if path.exists() else None
+    allf = new if old is None else pd.concat([old, new[["ts", "device", "key", "value"]]], ignore_index=True)
     allf = allf.drop_duplicates(["ts", "device", "key"]).sort_values(["device", "key", "ts"]).reset_index(drop=True)
     path.parent.mkdir(parents=True, exist_ok=True)
     allf.to_parquet(path, index=False)
     return allf
 
-
-def backfill_keys(client: Client, keys_by_device: dict, path: Path = LONG_PARQUET, start="2025-12-20", verbose=True) -> pd.DataFrame:
-    """Download the full history of keys that were added to KEYS later, and merge them into the store."""
-    old = load_long(path) if path.exists() else None
-    devs = {a: DEVICES[a] for a in keys_by_device}
-    new = fetch_history(client, start, devices=devs, keys=keys_by_device, verbose=verbose)
-    allf = new if old is None else pd.concat([old, new], ignore_index=True)
-    allf = allf.drop_duplicates(["ts", "device", "key"]).sort_values(["device", "key", "ts"]).reset_index(drop=True)
-    allf.to_parquet(path, index=False)
-    return allf
 
 
 def load_long(path: Path = LONG_PARQUET) -> pd.DataFrame:
@@ -382,13 +381,7 @@ ROOM_CHANNELS = ["xy_md_21", "xy_md_22", "xy_md_23"]
 CHANNEL_ORDER = ["xy_md_21", "xy_md_22", "xy_md_23", "xy_md_20", "xy_md_24"]
 # legacy (pre-2026-09-14) hypothesis, kept only so old code paths do not break
 TIER_SENSOR = {1: "xy_md_20", 2: "xy_md_21", 3: "xy_md_22", 4: "xy_md_23", 5: "xy_md_24"}
-OUTDOOR_CANDIDATE = {"xy_md_24"}
 
-
-def tier_frame(w: pd.DataFrame, var: str = "t") -> pd.DataFrame:
-    """LEGACY: columns tier 1..5 under the old one-channel-per-tier hypothesis. Use channel_frame() instead."""
-    cols = {f"gw.{s}_{var}": t for t, s in TIER_SENSOR.items()}
-    return w[[c for c in cols if c in w.columns]].rename(columns=cols).sort_index(axis=1)
 
 
 def channel_frame(w: pd.DataFrame, var: str = "t", channels=None) -> pd.DataFrame:
