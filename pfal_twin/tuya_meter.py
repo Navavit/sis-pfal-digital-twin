@@ -129,8 +129,12 @@ class TuyaMeter:
         return dict(dev.status, _online=dev.online, _read_at=time.time())
 
     def read(self) -> dict:
-        """Decoded readings (W, V, A, kWh, degC) of the meter right now."""
-        return decode(self.status())
+        """Decoded readings (W, V, A, kWh, degC) of the meter right now. Offline, Tuya still returns the last known
+        values: refuse them rather than store them as a new reading."""
+        st = self.status()
+        if not st["_online"]:
+            raise RuntimeError("meter offline (no Wi-Fi?): Tuya only has its last known values")
+        return decode(st)
 
     def keep_alive(self, margin_s: int = 1200):
         """Renew the token ahead of time. The access token lives 2 h and the SDK renews it only within its last minute,

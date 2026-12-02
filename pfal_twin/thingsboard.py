@@ -12,6 +12,7 @@ pass a ThingsBoard username/password to `Client.login_user` instead.
 """
 from __future__ import annotations
 
+import re
 import time
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
@@ -181,7 +182,8 @@ def fetch_history(client: Client, start, end=None, devices: dict = DEVICES, keys
         end = end.tz_localize(TZ)
     frames = []
     for alias, dev in devices.items():
-        ks = keys.get(alias) or client.keys(dev["id"])
+        # only plain key names: they end up inside SQL text and column names (dbstore.py)
+        ks = [k for k in (keys.get(alias) or client.keys(dev["id"])) if re.fullmatch(r"\w+", k)]
         if not ks:
             continue
         t0 = start

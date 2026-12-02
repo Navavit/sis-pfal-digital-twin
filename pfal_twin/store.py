@@ -91,10 +91,16 @@ def sync_from_db(force: bool = False, overlap: str = "3D") -> dict:
 
 
 def sync() -> dict:
-    """Database first; GitHub `data` branch if the database is unreachable or not configured."""
+    """Database first; GitHub `data` branch if the database is unreachable, not configured, or older than the branch
+    (e.g. the collector cannot write to the database while the web app can still read it)."""
     try:
-        return sync_from_db()
+        r = sync_from_db()
     except Exception as e:
         r = sync_from_github()
         r["action"] = f"{r['action']} (GitHub; database unavailable: {str(e)[:120]})"
         return r
+    rm = remote_manifest()
+    if rm and rm.get("updated_at", "") > (r.get("local") or {}).get("updated_at", ""):
+        r = sync_from_github()
+        r["action"] += " (GitHub; database is behind the data branch)"
+    return r
