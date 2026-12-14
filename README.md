@@ -9,6 +9,23 @@
 
 <p align="center"><img src="app/assets/photos/IMG_2518.jpg" width="640" alt="SIS PFAL"></p>
 
+## For reviewers (English)
+This repository holds the code, room model and data store of the paper *A low-cost digital twin of a small plant factory built from smartphone LiDAR and commercial IoT* (Engineering Journal, under review). The tag [`paper-ej-submission`](../../tree/paper-ej-submission) is the state when the paper was submitted (Oct 2026); `main` is the running system, extended since then (electricity meter, planting log, 3-D plants).
+
+| Paper | Where |
+|---|---|
+| Scan to model: floor plane, alignment, tier levels, rack footprint, wall tilts | [`pfal_twin/geometry.py`](pfal_twin/geometry.py) |
+| Parametric room model, two-scan comparison, tape checks | [`data/model/`](data/model) (`room_model.json`, `scan_comparison.csv`, `tape_measurements.json`, `zones.json`) |
+| Sensor and equipment positions | [`data/sensors/`](data/sensors), [`pfal_twin/layout.py`](pfal_twin/layout.py) |
+| IoT ingestion (ThingsBoard read-only API), 10-min binning, QC ranges | [`pfal_twin/thingsboard.py`](pfal_twin/thingsboard.py) |
+| `DigitalTwin`: `state(t)`, `live()`, `history()`, `kpi()`, `events()`, `figure_3d()` | [`pfal_twin/twin.py`](pfal_twin/twin.py) |
+| What-if layer (light, energy, heat balance, crop mix) | [`pfal_twin/models.py`](pfal_twin/models.py), [`pfal_twin/twin.py`](pfal_twin/twin.py) |
+| Water and nutrient network | [`pfal_twin/hydraulics.py`](pfal_twin/hydraulics.py), [`data/model/pipe_network.json`](data/model/pipe_network.json) |
+| Web application | [`app/streamlit_app.py`](app/streamlit_app.py), live at https://sis-pfal-digital-twin.streamlit.app |
+| Data store (10-min table and raw samples, updated every 10 min) | branch [`data`](../../tree/data); columns in [`docs/DATA_DICTIONARY.md`](docs/DATA_DICTIONARY.md) |
+
+Run it: `python -m venv .venv && .venv/bin/pip install -r requirements.txt && .venv/bin/streamlit run app/streamlit_app.py` (the app downloads the data store from branch `data` on start). A down-sampled point cloud of the second scan is in [`app/assets/pointcloud_scan2.npz`](app/assets/pointcloud_scan2.npz); the full iPhone LiDAR scans (`.ply`, 76 MB and 40 MB) are not in the repository and are available from the authors on request.
+
 ## ทำไมต้องมี web app นี้
 **SIS PFAL** คือห้องปลูกพืชระบบปิดด้วยแสงเทียม (plant factory with artificial lighting) ของวิทยาลัยฯ — ห้องขนาด 7.1 × 3.0 ม. มีชั้นปลูก 5 ชั้น (720 หลุมปลูกบนชั้น 2–5 — ชั้นละ 6 × 30 หลุม; ชั้นอนุบาล 2 อีก 126 หลุม — 6 × 21) ควบคุมด้วยระบบ IoT ที่ส่งค่าอุณหภูมิ ความชื้น CO₂ EC/pH และสถานะปั๊ม/ไฟ ขึ้น dashboard ตลอดเวลา
 
