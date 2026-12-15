@@ -16,10 +16,12 @@ from __future__ import annotations
 
 import os
 import re
+import tempfile
 import threading
 import time
 from pathlib import Path
 
+import certifi
 import requests
 
 BASE_URL = "https://sis.ku.ac.th/pfal-api/public/index.php"
@@ -29,6 +31,18 @@ EXPIRY_MARGIN_S = 60      # treat the token as expired this long before the serv
 
 _tokens: dict[tuple[str, str], tuple[str, float]] = {}   # (base_url, user) -> (token, expires_at epoch s)
 _tokens_lock = threading.Lock()
+
+
+def _ca_bundle() -> str:
+    """certifi's CAs + the intermediate that sis.ku.ac.th should send but does not (it sends an older Sectigo one), so
+    Linux clients can build the chain. The certificate is still fully verified up to a trusted root.
+    shortcut: valid while the site's certificate is issued by Sectigo DV R36; remove once the server sends its chain."""
+    with tempfile.NamedTemporaryFile("w", suffix=".pem", delete=False) as f:
+        f.write(Path(certifi.where()).read_text() + "\n" + Path(__file__).with_name("sectigo_dv_r36.pem").read_text())
+    return f.name
+
+
+CA_BUNDLE = _ca_bundle()
 
 
 class SqlApiError(RuntimeError):
@@ -58,6 +72,7 @@ class SqlApi:
         self._user, self._pass = user, password
         self.base_url, self.read_only, self.timeout = base_url, read_only, timeout
         self.s = requests.Session()
+        self.s.verify = CA_BUNDLE
 
     @classmethod
     def from_secrets(cls, **kw) -> "SqlApi":
